@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="th"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Aquarium of Dreams</title>
+<meta name="claude:search" content="A 3D aquarium care game in Thai with a romantic ending. The player feeds and cleans, collects sea creatures, explores underwater zones, finds five bottles and opens a letter. Pastel underwater style.">
+<link href="https://fonts.googleapis.com/css2?family=Mali:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#45406b;--paper:#fff8ee;--pink:#f8bfd4;--blue:#a9d8f5;--lav:#cbbdf2}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;font-family:Mali,sans-serif;color:var(--ink);background:#7cc3e6}
+.bar[hidden]{display:none}
+canvas{position:fixed;inset:0;touch-action:manipulation}
+button{font:600 14px Mali,sans-serif;color:var(--ink);background:var(--pink);border:2px solid #fff;border-radius:18px;padding:9px 14px;cursor:pointer}
+button:disabled{opacity:.5}
+.bar{position:fixed;left:0;right:0;display:flex;gap:6px;justify-content:center;flex-wrap:wrap;padding:8px;z-index:2}
+#hud{top:env(safe-area-inset-top,0px)}#hud span{background:var(--paper);border-radius:14px;padding:4px 10px;font-size:13px}
+#nav{bottom:env(safe-area-inset-bottom,0px)}#nav button{padding:7px 10px;font-size:13px}
+.ov{position:fixed;inset:0;display:none;align-items:center;justify-content:center;padding:18px;z-index:5;background:#35306055}
+.box{background:var(--paper);border-radius:26px;padding:20px;width:100%;max-width:380px;max-height:82vh;overflow:auto;text-align:center;line-height:1.7}
+.box button{margin:4px}.item{background:#eee8fc;border-radius:14px;padding:8px;margin:6px 0;font-size:14px}
+#start{display:flex;background:none;flex-direction:column;text-align:center;color:#fff;text-shadow:0 2px 12px #35306099}
+#start h1{font-size:clamp(34px,10vw,70px);line-height:1.2;margin-bottom:20px}
+#msg{position:fixed;left:50%;transform:translateX(-50%);top:150px;background:var(--blue);border:2px solid #fff;border-radius:16px;padding:8px 14px;width:max-content;max-width:90%;text-align:center;font-size:14px;z-index:6;opacity:0;pointer-events:none;transition:opacity .3s}
+#letter{white-space:pre-wrap;text-align:left}
+#guide{position:fixed;left:8px;right:8px;top:calc(env(safe-area-inset-top,0px) + 48px);max-width:420px;margin:auto;background:var(--paper);border:3px solid var(--pink);border-radius:16px;padding:8px 12px;text-align:center;font-size:14px;z-index:3}
+#ptr{position:fixed;z-index:3;font-size:40px;pointer-events:none;transform:translate(-50%,-100%)}
+#guide[hidden],#ptr[hidden]{display:none}
+#nav button.glow{background:#ffe27a;animation:glow .7s infinite alternate}@keyframes glow{to{transform:translateY(-6px);box-shadow:0 0 16px 5px #ffe27a}}
+</style></head><body>
+<div id="start" class="ov"><h1>AQUARIUM<br>OF DREAMS</h1><button id="go" disabled>กำลังโหลด…</button></div>
+<div class="bar" id="hud" hidden></div><div class="bar" id="nav" hidden></div>
+<div id="guide" hidden></div><div id="ptr" hidden>👇</div><div id="msg"></div><div class="ov" id="ov"><div class="box" id="box"></div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+<script>
+// ===== ตั้งค่า: แก้ข้อความตรงนี้ได้เลย =====
+const CONFIG={
+letter:`ถึงคุณคนเก่ง
+มอนิ่งง
+ขอบคุณที่เข้ามาเป็นส่วนหนึ่งในทุก ๆ วันของเรา
+
+โลกใบนี้อาจจะกว้างใหญ่มาก แต่เราดีใจที่ได้เจอคุณในโลกใบเดียวกัน
+
+เราอาจไม่ได้อยู่ข้าง ๆ คุณในทุกช่วงเวลา แต่เราหวังว่าเว็บไซต์เล็ก ๆ แห่งนี้จะทำให้คุณรู้ว่า ยังมีคนหนึ่งที่คิดถึงคุณอยู่เสมอ
+
+ขอให้คุณมีความสุขในทุก ๆ วันนน
+
+เลิ้ปยูค่ะ💕
+
+Made with love, just for you.`,
+bottles:['เราเปิดที่นี่ไว้','เพื่อเก็บความรู้สึก','ที่มีต่อเธอ','รอวันที่','เธอมาเจอ']};
+// =====
+const $=id=>document.getElementById(id),KEY='aquadream1';
+const fresh=()=>({coins:30,happy:40,water:70,own:['clown'],bottles:[],zone:0,done:{},shells:0,jelly:0,chest:false,day:'',feed:0,clean:0,claimed:false,secret:false,sound:true});
+let S=fresh();try{Object.assign(S,JSON.parse(localStorage.getItem(KEY)))}catch(e){}
+const today=new Date().toDateString();if(S.day!==today)Object.assign(S,{day:today,feed:0,clean:0,claimed:false});
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+
+const FISH={clown:['ปลาการ์ตูน',0xff9a62,'ทั่วไป',0,0,'เพื่อนตัวแรกของพิพิธภัณฑ์'],tang:['บลูแทง',0x4a7dff,'ทั่วไป',30,0,'ขี้ลืมแต่ร่าเริง'],horse:['ม้าน้ำ',0xffd166,'ไม่ธรรมดา',50,1,'คู่รักม้าน้ำชอบเกี่ยวหางกัน'],jelly:['แมงกะพรุน',0xe6a8ff,'ไม่ธรรมดา',60,1,'ลอยช้า ๆ เหมือนความฝัน'],turtle:['เต่าทะเล',0x6fcf97,'หายาก',90,2,'ว่ายกลับบ้านได้เสมอ'],manta:['กระเบนราหู',0x56608f,'หายากมาก',120,3,'ปีกกว้างแห่งทะเลลึก'],dolphin:['โลมา',0x9fc9e8,'ตำนาน',160,3,'ยิ้มให้คนพิเศษเท่านั้น']};
+const ZONES=[['ห้องโถงตู้ปลา',0x7cc3e6,0xf6dfb8,'ให้อาหารปลาครั้งแรก'],['สวนปะการัง',0x8fd6dc,0xffd9c4,'เก็บเปลือกหอย 3 อัน'],['ถ้ำแมงกะพรุน',0x6a5aa8,0x8d7ac4,'แตะแมงกะพรุน 5 ครั้ง'],['ทะเลลึก',0x1d3668,0x394a78,'เปิดหีบโบราณ'],['Secret Love Zone',0xc58ad0,0xf6b8d4,'เปิดกล่องของขวัญ']];
+const zoneDone=i=>[S.done.feed,S.shells>=3,S.jelly>=5,S.chest,false][i];
+const canGo=i=>i==0||(i==4?S.secret:zoneDone(i-1));
+
+const R=new THREE.WebGLRenderer({antialias:devicePixelRatio<2});R.setPixelRatio(Math.min(devicePixelRatio,1.6));document.body.prepend(R.domElement);
+const scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(55,1,.1,80);
+scene.fog=new THREE.Fog(0x7cc3e6,10,32);scene.background=new THREE.Color(0x7cc3e6);
+function resize(){R.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.fov=68;cam.updateProjectionMatrix()}addEventListener('resize',resize);resize();
+scene.add(new THREE.HemisphereLight(0xffffff,0x8a7ac0,.95));const sun=new THREE.DirectionalLight(0xfff0dd,.6);sun.position.set(3,8,4);scene.add(sun);
+// ===== เทกเจอร์และสไตล์อนิเมะ (วาดด้วยโค้ด) =====
+const tex=(n,draw)=>{const c=document.createElement('canvas');c.width=c.height=n;draw(c.getContext('2d'),n);const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;return t};
+const dot=(x,a,b,r,col)=>{x.fillStyle=col;x.beginPath();x.arc(a,b,r,0,7);x.fill()};
+const grad=new THREE.DataTexture(new Uint8Array([140,205,255]),3,1,THREE.LuminanceFormat);grad.minFilter=grad.magFilter=THREE.NearestFilter;grad.needsUpdate=true;
+const skin=tex(256,(x,n)=>{x.fillStyle='#eee';x.fillRect(0,0,n,n);x.lineWidth=3;x.strokeStyle='#c4c4d8';for(let j=0;j<18;j++)for(let i=0;i<10;i++){x.beginPath();x.arc(i*28+(j%2)*14,j*16,14,0,Math.PI);x.stroke()}const g=x.createLinearGradient(0,0,0,n);g.addColorStop(0,'#fff0');g.addColorStop(.3,'#fffd');g.addColorStop(.45,'#fff0');x.fillStyle=g;x.fillRect(0,0,n,n)});
+const spots=tex(128,(x,n)=>{x.fillStyle='#ddd';x.fillRect(0,0,n,n);for(let i=0;i<40;i++)dot(x,(i*47)%n,(i*29)%n,3+i%4*2,'#fff')});
+const sand=tex(256,(x,n)=>{x.fillStyle='#eee';x.fillRect(0,0,n,n);for(let i=0;i<1400;i++)dot(x,Math.random()*n,Math.random()*n,1+Math.random()*1.5,i%2?'#fff':'#cfc4c4');x.strokeStyle='#fff';x.lineWidth=5;for(let j=0;j<8;j++){x.beginPath();for(let i=0;i<=n;i+=8)x.lineTo(i,j*32+Math.sin(i/n*12.57)*7);x.stroke()}});sand.repeat.set(10,7);
+const caus=tex(256,(x,n)=>{x.strokeStyle='#fff';x.lineWidth=4;x.shadowColor='#fff';x.shadowBlur=8;for(let i=0;i<4;i++)for(let j=0;j<4;j++){x.beginPath();x.ellipse(i*64+32+(j%2)*16,j*64+32,26+(i*7+j*5)%12,20+(i+j*3)%10,i+j,0,7);x.stroke()}});caus.repeat.set(8,5);
+const bub=tex(64,(x)=>{x.strokeStyle='#fffc';x.lineWidth=3;x.beginPath();x.arc(32,32,27,0,7);x.stroke();dot(x,32,32,26,'#ffffff22');dot(x,22,22,7,'#fff')});
+const star=tex(64,(x)=>{const g=x.createRadialGradient(32,32,0,32,32,30);g.addColorStop(0,'#fff');g.addColorStop(.25,'#fff8');g.addColorStop(1,'#fff0');x.fillStyle=g;x.fillRect(0,0,64,64);x.fillStyle='#fff';x.fillRect(31,4,2,56);x.fillRect(4,31,56,2)});
+const sprite=(map,size,p,o={})=>{const m=new THREE.Sprite(new THREE.SpriteMaterial({map,transparent:true,depthWrite:false,...o}));m.scale.set(size,size,1);p.add(m);return m};
+const sky=hex=>tex(512,(x,n)=>{const c=new THREE.Color(hex),css=(w,k)=>'#'+c.clone().lerp(new THREE.Color(w),k).getHexString(),g=x.createLinearGradient(0,0,0,n);g.addColorStop(0,css(0xfff4fb,.75));g.addColorStop(.5,css(hex,0));g.addColorStop(1,css(0x4a3f8f,.45));x.fillStyle=g;x.fillRect(0,0,n,n);for(let i=0;i<26;i++)dot(x,(i*137)%n,(i*211)%n,8+i%5*7,i%2?'#ffffff1c':'#ffc4e622')});
+const mat=(c,o={})=>new THREE.MeshToonMaterial({color:c,gradientMap:grad,...o});
+const inkM=new THREE.MeshBasicMaterial({color:0x3b3266,side:THREE.BackSide});
+function animeLook(g){const list=[];g.traverse(m=>{if(m.isMesh&&!m.userData.eye)list.push(m)});list.forEach(m=>{if(m.material.transparent)return;m.material.map=skin;const o=new THREE.Mesh(m.geometry,inkM);o.scale.setScalar(1.08);m.add(o)})}
+function mesh(g,c,p,x=0,y=0,z=0,o){const m=new THREE.Mesh(g,typeof c=='object'?c:mat(c,o));m.position.set(x,y,z);p.add(m);return m}
+const ball=(r,c,p,x,y,z,sx=1,sy=1,sz=1,o)=>{const m=mesh(new THREE.SphereGeometry(r,14,10),c,p,x,y,z,o);m.scale.set(sx,sy,sz);return m};
+const cone=(r,h,c,p,x,y,z,o)=>mesh(new THREE.ConeGeometry(r,h,10),c,p,x,y,z,o);
+
+// พื้น ผิวน้ำ ลำแสง ฟอง
+const floor=mesh(new THREE.PlaneGeometry(60,40),mat(0xf6dfb8,{map:sand}),scene,0,-4.5,0);floor.rotation.x=-Math.PI/2;
+const light=mesh(new THREE.PlaneGeometry(60,40),new THREE.MeshBasicMaterial({map:caus,transparent:true,opacity:.3,blending:2,depthWrite:false}),scene,0,-4.46,0);light.rotation.x=-Math.PI/2;
+const glints=[];for(let i=0;i<30;i++){const g=sprite(star,.3,scene,{blending:2});g.position.set(Math.sin(i*12.9)*7,Math.cos(i*7.3)*4.5,-1-i%6);glints.push(g)}
+const wu={t:{value:0}};
+const water=mesh(new THREE.PlaneGeometry(60,40,40,30),new THREE.ShaderMaterial({uniforms:wu,transparent:true,side:2,vertexShader:'uniform float t;varying vec2 v;void main(){v=uv;vec3 p=position;p.z+=sin(p.x+t)*.2+cos(p.y*1.3+t)*.2;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}',fragmentShader:'uniform float t;varying vec2 v;void main(){vec2 p=v*40.;float c=pow(abs(sin(p.x+sin(p.y+t))*sin(p.y+sin(p.x-t))),3.);gl_FragColor=vec4(.7+c*.3,.9,1.,.25+c*.6);}'}),scene,0,6,0);water.rotation.x=Math.PI/2;
+const rays=[];for(let i=0;i<5;i++){const r=mesh(new THREE.CylinderGeometry(.15,1.3,13,12,1,true),new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.07,depthWrite:false,blending:2,side:2}),scene,i*3-6,1,-4);r.rotation.z=.25;rays.push(r)}
+const bubbles=[];for(let i=0;i<50;i++){const b=sprite(bub,.1+Math.random()*.25,scene);b.position.set(Math.random()*14-7,Math.random()*10-4,Math.random()*7-4);bubbles.push(b)}
+
+function creature(k){const g=new THREE.Group(),c=FISH[k][1],eye=(x,y,z)=>{const d=Math.sign(z)||1,f=(r,col,a,b,e)=>{const m=ball(r,new THREE.MeshBasicMaterial({color:col}),g,a,b,e);m.userData.eye=1};f(.11,0xffffff,x,y,z);f(.075,0x2b2358,x+.02,y,z+.06*d);f(.028,0xffffff,x+.05,y+.035,z+.13*d);f(.014,0xffffff,x,y-.03,z+.135*d);f(.055,0xff8fb0,x-.06,y-.17,z)};
+if(k=='jelly'){mesh(new THREE.SphereGeometry(.45,16,10,0,7,0,1.7),mat(c,{transparent:true,opacity:.8,emissive:c,emissiveIntensity:.35,side:2}),g);for(let i=0;i<6;i++)mesh(new THREE.CylinderGeometry(.02,.01,.8),c,g,Math.cos(i)*.25,-.4,Math.sin(i)*.25)}
+else if(k=='horse'){for(let i=0;i<9;i++){const a=i*.55;ball(.2-i*.018,c,g,i<5?Math.sin(a)*.12:.1*Math.cos(a),.3-i*.13,0)}ball(.22,c,g,0,.5,0);const s=cone(.07,.35,c,g,.3,.48,0);s.rotation.z=-1.57;eye(.1,.57,.19)}
+else if(k=='turtle'){ball(.55,c,g,0,0,0,1,.55,.85);ball(.22,0xb8e6a0,g,.65,.05,0);eye(.75,.12,.17);eye(.75,.12,-.17);g.userData.wings=[-1,1].map(s=>ball(.3,0xb8e6a0,g,.15,-.1,s*.55,.7,.18,1.5))}
+else if(k=='manta'){ball(.45,c,g,0,0,0,1.4,.35,.9);g.userData.wings=[-1,1].map(s=>{const w=cone(.5,1.3,c,g,0,0,s*.8);w.rotation.x=s*1.57;w.scale.z=.15;return w});mesh(new THREE.CylinderGeometry(.03,.01,1),c,g,-1,0,0).rotation.z=1.57;eye(.5,.08,.2);eye(.5,.08,-.2)}
+else{const d=k=='dolphin';ball(.4,c,g,0,0,0,d?1.9:1.35,d?.75:k=='tang'?1.05:.85,.55);const t=cone(.28,.45,k=='tang'?0xffdd44:c,g,d?-.9:-.65,0,0);t.rotation.z=-1.57;t.scale.z=.3;g.userData.tail=t;cone(.16,.35,c,g,0,.38,0).scale.z=.3;eye(d?.5:.33,.08,.2);eye(d?.5:.33,.08,-.2);if(d)ball(.15,c,g,.82,-.05,0,1.8,.6,.8);if(k=='clown')[-.15,.18].forEach(x=>{const r=mesh(new THREE.TorusGeometry(.31,.05,6,20),0xffffff,g,x,0,0);r.rotation.y=1.57;r.scale.set(.6,1.02,1)})}
+animeLook(g);if(k=='jelly')sprite(star,1.8,g,{color:c,opacity:.45,blending:2});return g}
+
+let weeds=[];
+let zone=new THREE.Group(),swim=[],picks=[],food=[],tick=0;scene.add(zone);
+function tag(m,fn){m.traverse(o=>o.userData.tap=fn);picks.push(m);return m}
+function addSwim(k,i){const g=creature(k);zone.add(g);g.userData.p={i:i*1.9,r:1.5+(i%3)*.8,y:(i%4)*.9-1.2,s:k=='jelly'?.15:.25+(i%3)*.07,k};swim.push(g);return g}
+function bottle(n,x,z){if(S.bottles.includes(n))return;const g=new THREE.Group();mesh(new THREE.CylinderGeometry(.18,.18,.5,12),0x9ff0e0,g,0,0,0,{transparent:true,opacity:.7});mesh(new THREE.CylinderGeometry(.07,.09,.2),0xb98a5e,g,0,.33,0);mesh(new THREE.BoxGeometry(.1,.3,.1),0xfff8ee,g);g.position.set(x,-3.9,z);g.rotation.z=.6;zone.add(g);
+g.userData.id='b'+n;tag(g,()=>{zone.remove(g);picks=picks.filter(p=>p!==g);S.bottles.push(n);chime();save();ui();show(`<h3>ขวดแก้วใบที่ ${n+1}</h3><p>“${CONFIG.bottles[n]}”</p><p>พบแล้ว ${S.bottles.length}/5</p>`+(S.bottles.length==5?'<button onclick="puzzle()">ได้กุญแจลับแล้ว ไขประตู</button>':''))})}
+let gift,lid;
+function build(z){S.zone=z;scene.remove(zone);zone=new THREE.Group();scene.add(zone);swim=[];picks=[];food=[];
+const [n,bg,fl]=ZONES[z];scene.background=sky(bg);scene.fog.color.set(bg);floor.material.color.set(fl);
+gsap.fromTo(cam.position,{x:z?-4:0,y:3,z:16},{x:0,y:0,z:10,duration:2.2,ease:'power2.out'});
+const cols=[0xff9fb8,0xffc48a,0xcbbdf2,0x8fe0c8];
+for(let i=0;i<22;i++){const x=(i%11-5)*1.3+Math.sin(i*7)*.4,d=-2-(i%4),h=.7+(i*13%7)/5;
+if(z==3)mesh(new THREE.DodecahedronGeometry(h*.6),0x29385f,zone,x,-4.3,d);else{cone(.18,h*2,cols[i%4],zone,x,-4.5+h,d,z==2?{emissive:cols[i%4],emissiveIntensity:.6}:{});ball(.22,cols[(i+1)%4],zone,x+.3,-4.3,d+.4).material.map=spots;for(let j=-1;j<2;j+=2){const br=cone(.09,h,cols[i%4],zone,x+j*.2,-4.5+h*1.1,d);br.rotation.z=-j*.6;br.material.map=spots}}}
+weeds=[];if(z<3)for(let i=0;i<9;i++){const w=new THREE.Group();w.position.set((i<5?-1:1)*(2.6+i%5*.9),-4.5,-1-i%3);for(let j=0;j<7+i%4;j++){const l=ball(.22,i%2?0x5fd6a8:0x7fc98a,w,Math.sin(j*1.3)*.2,.2+j*.36,0,.6,1.2,.25);l.material.map=spots}zone.add(w);weeds.push(w)}
+S.own.forEach(addSwim);
+if(z==0){ // NPC ปูน้อย
+const crab=new THREE.Group();ball(.4,0xff8f8f,crab,0,0,0,1.3,.8,1);[-1,1].forEach(s=>{ball(.17,0xff8f8f,crab,s*.6,.25,0);ball(.09,0xffffff,crab,s*.18,.38,.2);ball(.05,0x222244,crab,s*.18,.38,.28)});crab.position.set(-1.6,-3.6,2);zone.add(crab);tag(crab,help);bottle(0,2.2,.5)}
+if(z==1){for(let i=S.shells;i<3;i++){const s=ball(.3,0xfff0f5,zone,i*1.7-1.7,-4.1,1.5-i%2*2,1,.5,.8);s.userData.id='shell';tag(s,()=>{zone.remove(s);picks=picks.filter(p=>p!==s);S.shells++;reward(10,`เปลือกหอย ${S.shells}/3`)})}bottle(1,-2.6,-1)}
+if(z==2){for(let i=0;i<5;i++){const j=addSwim('jelly',i+2);j.userData.id='jelly';tag(j,()=>{S.jelly++;gsap.fromTo(j.scale,{x:1.7,y:1.7,z:1.7},{x:1,y:1,z:1,duration:.6});reward(4,`แสงวิบวับ ${Math.min(S.jelly,5)}/5`)})}bottle(2,1.8,1)}
+if(z==3){const ch=new THREE.Group();mesh(new THREE.BoxGeometry(1.2,.7,.8),0x8a5a44,ch);mesh(new THREE.BoxGeometry(.2,.3,.85),0xffd166,ch,0,.2,0,{emissive:0x886600});ch.position.set(0,-3.9,0);zone.add(ch);ch.userData.id='chest';tag(ch,()=>{if(S.chest)return toast('หีบว่างแล้ว');S.chest=true;reward(60,'ในหีบมีเหรียญโบราณ!')});bottle(3,-2.4,1.5);bottle(4,2.6,-1.5)}
+if(z==4){const heart=new THREE.Shape();heart.moveTo(0,-.5);heart.bezierCurveTo(-1,.2,-.4,.8,0,.3);heart.bezierCurveTo(.4,.8,1,.2,0,-.5);const hg=new THREE.ShapeGeometry(heart);
+for(let i=0;i<24;i++){const h=mesh(hg,new THREE.MeshBasicMaterial({color:0xff8fc0,side:2}),zone,Math.sin(i*5)*5,(i%9)*.9-3,-1-i%5);h.scale.setScalar(.25+i%3*.15)}
+for(let i=0;i<60;i++)ball(.025,new THREE.MeshBasicMaterial({color:0xfff6c0}),zone,Math.sin(i*9)*7,Math.cos(i*4)*5,-6);
+for(let i=0;i<5;i++)addSwim('jelly',i).traverse(o=>{if(o.material&&o.material.emissive){o.material.color.set(0xff9fcb);o.material.emissive.set(0xff9fcb)}});
+gift=new THREE.Group();mesh(new THREE.BoxGeometry(1.4,1,1.4),0xcbbdf2,gift);mesh(new THREE.BoxGeometry(.25,1.02,1.42),0xff8fb8,gift);lid=mesh(new THREE.BoxGeometry(1.55,.28,1.55),0xff8fb8,gift,0,.65,0);gift.position.set(0,-1.5,1);zone.add(gift);gift.userData.id='gift';tag(gift,openGift);
+gsap.to(cam.position,{y:.3,z:7,delay:2.3,duration:4})}
+toast(n+(z<4?' · ภารกิจ: '+ZONES[z][3]:''));save();ui()}
+
+let opened=false;
+function openGift(){chime();gsap.to(lid.position,{y:2.2,duration:1.2});gsap.to(lid.rotation,{z:1,duration:1.2,onComplete:()=>show('<h3>“There’s something I’ve been wanting to tell you…”</h3><button onclick="envelope()">ดูจดหมาย</button>')})}
+function envelope(){hide();zone.remove(gift);picks=[];const e=new THREE.Group();mesh(new THREE.BoxGeometry(2.4,1.5,.1),0xffd3e2,e);const paper=mesh(new THREE.BoxGeometry(2.1,1.3,.04),0xfff8ee,e,0,0,-.02);const s=new THREE.Shape();s.moveTo(-1.2,0);s.lineTo(1.2,0);s.lineTo(0,-.85);const flap=mesh(new THREE.ShapeGeometry(s),mat(0xf8aac8,{side:2}),e,0,.75,.08);ball(.15,0xff6f9f,flap,0,-.75,.02,1,1,.4);e.position.set(0,0,2);zone.add(e);gsap.from(e.scale,{x:0,y:0,z:0,duration:1});toast('แตะซองจดหมาย');let used=false;
+e.userData.id='env';tag(e,()=>{if(used)return;used=true;chime();gsap.to(flap.rotation,{x:Math.PI,duration:1});gsap.to(paper.position,{y:1.3,z:.2,delay:1,duration:1.2,onComplete:readLetter})})}
+let typer;
+function readLetter(){S.done.end=true;save();show('<div id="letter"></div><p>🩷 🩵 🩷</p>');let i=0;const a=[...CONFIG.letter];clearInterval(typer);typer=setInterval(()=>{const l=$('letter');if(!l||i>=a.length)return clearInterval(typer);l.textContent+=a[i++];$('box').scrollTop=1e5},55)}
+
+function toast(t){const m=$('msg');m.textContent=t;m.style.opacity=1;clearTimeout(m.t);m.t=setTimeout(()=>m.style.opacity=0,2600)}
+function show(h){$('box').innerHTML=h+'<div><button onclick="hide()">ปิด</button></div>';$('ov').style.display='flex'}
+function hide(){$('ov').style.display='none'}
+function reward(c,t){S.coins+=c;const was=S.zone;chime();toast(`${t} +${c} เหรียญ`);if(zoneDone(was)&&!S.done['z'+was]&&was<3){S.done['z'+was]=1;setTimeout(()=>toast('ปลดล็อก '+ZONES[was+1][0]+' แล้ว ดูที่แผนที่'),1500)}save();ui()}
+function ui(){$('hud').innerHTML=`<span>🪙 ${S.coins}</span><span>💗 สุข ${Math.round(S.happy)}%</span><span>💧 น้ำ ${Math.round(S.water)}%</span>`}
+function help(){show('<h3>🦀 ลุงปูผู้ดูแล</h3><p>ยินดีต้อนรับ เจ้าของกุญแจคนใหม่! ที่นี่ปิดมานานแล้ว ช่วยทำให้มีชีวิตอีกครั้งนะ</p><p>ให้อาหารปลา ทำภารกิจเพื่อเปิดโซนใหม่ แล้วลองหาขวดแก้ว 5 ใบ แตะของที่เจอได้เลย</p>')}
+const acts={
+'🍤 อาหาร':()=>{if(Date.now()-tick<3000)return toast('ปลายังเคี้ยวอยู่');tick=Date.now();for(let i=0;i<14;i++)food.push(ball(.06,0xc98d52,zone,Math.random()*3-1.5,4+Math.random(),0));S.happy=Math.min(100,S.happy+8);S.water=Math.max(0,S.water-5);S.feed++;S.done.feed=true;reward(6,'ปลาดีใจมาก')},
+'🧽 ล้างตู้':()=>{if(picks.some(p=>p.userData.algae))return toast('แตะคราบเขียวให้หมดก่อน');let left=5;for(let i=0;i<5;i++){const a=ball(.3,0x7fbf5f,zone,Math.random()*3-1.5,Math.random()*4-2,4,1,.8,.1,{transparent:true,opacity:.8});a.userData.algae=1;tag(a,()=>{gsap.to(a.scale,{x:0,y:0,duration:.3});picks=picks.filter(p=>p!==a);S.water=Math.min(100,S.water+6);if(!--left){S.clean++;reward(15,'ตู้ใสแจ๋ว')}else ui()});a.userData.algae=1}toast('แตะคราบตะไคร่เพื่อเช็ดออก')},
+'💧 ตรวจน้ำ':()=>show(`<h3>คุณภาพน้ำ ${Math.round(S.water)}%</h3><p>${S.water>70?'ใสสะอาด ปลาชอบมาก':S.water>40?'เริ่มขุ่น ควรล้างตู้':'ต้องล้างตู้ด่วน'}</p>`),
+'📋 ภารกิจ':()=>{const ok=S.feed>=3&&S.clean>=1;show('<h3>ภารกิจ</h3><div class="item">วันนี้: ให้อาหาร '+Math.min(3,S.feed)+'/3, ล้างตู้ '+Math.min(1,S.clean)+'/1<br>'+(S.claimed?'รับรางวัลแล้ว':`<button ${ok?'':'disabled'} onclick="claim()">รับ 40 เหรียญ</button>`)+'</div>'+ZONES.slice(0,4).map((z,i)=>`<div class="item">${zoneDone(i)?'✅':'⬜'} ${z[0]}: ${z[3]}</div>`).join(''))},
+'🐠 คลังปลา':()=>show('<h3>คลังปลา</h3>'+Object.entries(FISH).map(([k,f])=>`<div class="item"><b style="color:#${f[1].toString(16).padStart(6,'0')}">●</b> ${f[0]} (${f[2]})<br>${f[5]}<br>`+(S.own.includes(k)?'จัดแสดงอยู่':canGo(f[4])?`<button ${S.coins<f[3]?'disabled':''} onclick="buy('${k}')">รับเลี้ยง ${f[3]} เหรียญ</button>`:'ปลดล็อกเมื่อเปิด '+ZONES[f[4]][0])+'</div>').join('')),
+'🗺️ แผนที่':()=>show('<h3>แผนที่</h3>'+ZONES.map((z,i)=>`<button ${canGo(i)?'':'disabled'} onclick="hide();opened=false;build(${i})">${canGo(i)?'':'🔒 '}${z[0]}</button>`).join('')+(S.bottles.length==5&&!S.secret?'<button onclick="puzzle()">ไขประตูลับ</button>':'')),
+'🎒 กระเป๋า':()=>show(`<h3>กระเป๋า</h3><div class="item">เปลือกหอย ${S.shells} · ${S.bottles.length==5?'กุญแจลับ 🗝️':'ขวด '+S.bottles.length+'/5'}</div>`+[...S.bottles].sort().map(n=>`<div class="item">ขวด ${n+1}: ${CONFIG.bottles[n]}</div>`).join('')+(S.done.end?'<button onclick="readLetter()">อ่านจดหมายอีกครั้ง</button>':'')),
+'⚙️ พัก':()=>show(`<h3>พักเกม</h3><button onclick="S.sound=!S.sound;save();acts['⚙️ พัก']()">${S.sound?'🔊 เสียงเปิด':'🔇 เสียงปิด'}</button><button onclick="save();toast('บันทึกแล้ว')">บันทึก</button><button onclick="show('<p>เริ่มใหม่จะลบความคืบหน้าทั้งหมด</p><button onclick=restart()>ยืนยันเริ่มใหม่</button>')">เริ่มใหม่</button>`)};
+function claim(){S.claimed=true;reward(40,'ภารกิจประจำวันสำเร็จ');hide()}
+function buy(k){if(S.coins<FISH[k][3]||S.own.includes(k))return;S.coins-=FISH[k][3];S.own.push(k);addSwim(k,S.own.length);hide();reward(0,FISH[k][0]+' มาอยู่ด้วยแล้ว')}
+function restart(){S=fresh();S.day=today;save();hide();opened=false;build(0);help()}
+let ans=[];
+function puzzle(){ans=[];drawPuzzle()}
+function drawPuzzle(){show('<h3>ประตูลับ</h3><p>เรียงข้อความตามลำดับขวดใบที่ 1 ถึง 5</p><p>'+ans.map(n=>CONFIG.bottles[n]).join(' ')+'</p>'+[2,4,0,3,1].filter(n=>!ans.includes(n)).map(n=>`<button onclick="pick(${n})">${CONFIG.bottles[n]}</button>`).join(''))}
+function pick(n){if(n!==ans.length){ans=[];toast('ยังไม่ใช่ ลองใหม่นะ (ดูในกระเป๋าได้)')}else ans.push(n);if(ans.length==5){S.secret=true;save();hide();opened=false;build(4)}else drawPuzzle()}
+
+// เสียง: เปียโนเบา ๆ ด้วย Web Audio
+let ac,step=0;
+function note(f,v=.06,d=1.6,t=0){if(!ac||!S.sound)return;const o=ac.createOscillator(),g=ac.createGain(),s=ac.currentTime+t;o.type='triangle';o.frequency.value=f;g.gain.setValueAtTime(v,s);g.gain.exponentialRampToValueAtTime(.001,s+d);o.connect(g).connect(ac.destination);o.start(s);o.stop(s+d)}
+const chime=()=>[660,880,1320].forEach((f,i)=>note(f,.07,.6,i*.09));
+setInterval(()=>{const m=S.zone==4?[262,330,392,523,494,392,440,349]:[262,392,330,440];note(m[step++%m.length])},700);
+setInterval(()=>{if($('ov').style.display=='flex'||$('hud').hidden)return;S.happy=Math.max(10,S.happy-(S.water<40?2:1));ui();save()},9000);
+
+// ===== ตัวนำทางภารกิจ =====
+function nextStep(){const at=(z,text,id)=>S.zone==z?{text,id}:{text:`กดปุ่มสีเหลือง 🗺️ แผนที่ แล้วเลือก “${ZONES[z][0]}”`,btn:'🗺️ แผนที่'};
+const bot=(z,n)=>at(z,'แตะขวดแก้วสีเขียวตรงที่ 👇 ชี้','b'+n),has=n=>S.bottles.includes(n);
+if(picks.some(p=>p.userData.algae))return{text:'แตะคราบเขียวตรงที่ 👇 ชี้ให้หมด',algae:1};
+const L=[[S.done.feed,()=>({text:'กดปุ่มสีเหลือง 🍤 อาหาร ด้านล่าง เพื่อให้อาหารปลา',btn:'🍤 อาหาร'})],[has(0),()=>bot(0,0)],[S.shells>=3,()=>at(1,`แตะเปลือกหอยตรงที่ 👇 ชี้ (${S.shells}/3)`,'shell')],[has(1),()=>bot(1,1)],[S.jelly>=5,()=>at(2,`แตะแมงกะพรุนตรงที่ 👇 ชี้ (${S.jelly}/5)`,'jelly')],[has(2),()=>bot(2,2)],[S.chest,()=>at(3,'แตะหีบสมบัติตรงที่ 👇 ชี้','chest')],[has(3),()=>bot(3,3)],[has(4),()=>bot(3,4)],[S.secret,()=>({text:'กด 🗺️ แผนที่ แล้วกด “ไขประตูลับ” เรียงข้อความตามเลขขวด (ดูเฉลยได้ใน 🎒 กระเป๋า)',btn:'🗺️ แผนที่'})],[S.done.end,()=>picks.some(p=>p.userData.id=='env')?{text:'แตะซองจดหมายสีชมพู',id:'env'}:at(4,'แตะกล่องของขวัญ แล้วกด “ดูจดหมาย”','gift')]];
+const i=L.findIndex(s=>!s[0]);if(i<0)return{text:'ทำครบทุกภารกิจแล้ว 💕 อ่านจดหมายอีกครั้งได้ใน 🎒 กระเป๋า'};
+const r=L[i][1]();r.text=`ภารกิจ ${i+1}/${L.length}: ${r.text}`;return r}
+function guide(){const g=$('guide'),p=$('ptr'),on=!$('hud').hidden&&$('ov').style.display!='flex';g.hidden=!on;p.hidden=true;if(!on)return;const s=nextStep();if(g.textContent!==s.text)g.textContent=s.text;
+[...$('nav').children].forEach(b=>b.classList.toggle('glow',b.textContent===s.btn));
+const o=picks.find(m=>s.algae?m.userData.algae:s.id&&m.userData.id===s.id);if(!o)return;const v=o.getWorldPosition(new THREE.Vector3()).project(cam);p.hidden=false;
+p.style.left=Math.max(24,Math.min(innerWidth-24,(v.x+1)/2*innerWidth))+'px';p.style.top=((1-v.y)/2*innerHeight-18+Math.sin(Date.now()/180)*6)+'px'}
+
+const ray=new THREE.Raycaster();
+R.domElement.addEventListener('pointerdown',e=>{if($('hud').hidden)return;ray.setFromCamera({x:e.clientX/innerWidth*2-1,y:1-e.clientY/innerHeight*2},cam);const h=ray.intersectObjects(picks,true)[0];if(h&&h.object.userData.tap)h.object.userData.tap()});
+const clock=new THREE.Clock();let t=0;
+(function loop(){requestAnimationFrame(loop);guide();const dt=Math.min(clock.getDelta(),.05);if($('ov').style.display!='flex'||S.zone==4)t+=dt;else return R.render(scene,cam);
+wu.t.value=t;caus.offset.set(t*.012,Math.sin(t*.2)*.1);weeds.forEach((w,i)=>w.rotation.z=Math.sin(t*1.2+i)*.12);glints.forEach((g,i)=>g.scale.setScalar(.08+.28*Math.max(0,Math.sin(t*1.5+i*2))));rays.forEach((r,i)=>r.material.opacity=.05+.04*Math.sin(t*.7+i));
+bubbles.forEach(b=>{b.position.y+=dt*.7;if(b.position.y>6)b.position.y=-4.5});
+swim.forEach(f=>{const p=f.userData.p,a=t*p.s+p.i,u=f.userData;
+let x=Math.cos(a)*p.r*1.3,y=p.y+Math.sin(t+p.i)*.3,z=Math.sin(a)*p.r-.5;
+if(food.length&&p.k!='jelly'){const m=food[0].position;x=m.x+Math.cos(p.i)*.6;y=m.y+Math.sin(p.i)*.4;z=m.z}
+f.rotation.y=p.k=='jelly'?0:Math.atan2(-(z-f.position.z),x-f.position.x);
+f.position.lerp(new THREE.Vector3(x,y,z),Math.min(1,dt*1.5));
+if(u.tail)u.tail.rotation.y=Math.sin(t*9+p.i)*.5;
+if(u.wings)u.wings.forEach((w,i)=>w.position.y=Math.sin(t*3)*.15);
+if(p.k=='jelly')f.scale.y=1+Math.sin(t*3+p.i)*.12});
+food=food.filter(f=>{f.position.y-=dt*1.1;if(f.position.y<-3){zone.remove(f);return false}return true});
+R.render(scene,cam)})();
+
+Object.keys(acts).forEach(k=>{const b=document.createElement('button');b.textContent=k;b.onclick=acts[k];$('nav').appendChild(b)});
+build(canGo(S.zone)?S.zone:0);
+$('go').disabled=false;$('go').textContent='START EXPLORING';
+$('go').onclick=()=>{try{ac=new(window.AudioContext||window.webkitAudioContext)()}catch(e){}$('start').style.display='none';$('hud').hidden=$('nav').hidden=false;build(S.zone);if(!S.done.feed)help()};
+</script></body></html>
